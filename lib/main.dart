@@ -1,8 +1,28 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
-void main() {
+// IMPORTANT: You must configure Firebase for this app to work.
+// 1. Create a Firebase project at https://console.firebase.google.com/
+// 2. Add an Android and/or iOS app to your Firebase project.
+// 3. Follow the setup instructions, including adding the google-services.json (for Android)
+//    and GoogleService-Info.plist (for iOS) files.
+// 4. Run `flutterfire configure` in your terminal to generate `firebase_options.dart`.
+// 5. Ensure you have a `lib/firebase_options.dart` file in your project.
+
+// import 'firebase_options.dart'; // TODO: Uncomment after running `flutterfire configure`
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    // TODO: Uncomment after running `flutterfire configure`
+    // options: DefaultFirebaseOptions.currentPlatform,
+  );
   runApp(const ExpenseSnapshotApp());
 }
+
+final firestoreService = FirestoreService();
 
 /// Root of the app
 class ExpenseSnapshotApp extends StatelessWidget {
@@ -25,99 +45,147 @@ class ExpenseSnapshotApp extends StatelessWidget {
   }
 }
 
-/// Simple model for an expense (hardcoded for Sprint 1)
+/// Service to interact with Firestore
+class FirestoreService {
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  Stream<List<ExpenseItem>> getExpenses() {
+    return _db.collection('expenses').orderBy('date', descending: true).snapshots().map(
+          (snapshot) => snapshot.docs.map((doc) => ExpenseItem.fromFirestore(doc)).toList(),
+        );
+  }
+
+  Future<void> addExpense(ExpenseItem expense) {
+    return _db.collection('expenses').add(expense.toFirestore());
+  }
+}
+
+/// Simple model for an expense
 class ExpenseItem {
+  final String? id;
   final String title;
   final String category;
   final double amount;
-  final String date; // simple string for Sprint 1
+  final DateTime date;
 
   ExpenseItem({
+    this.id,
     required this.title,
     required this.category,
     required this.amount,
     required this.date,
   });
+
+  factory ExpenseItem.fromFirestore(DocumentSnapshot doc) {
+    final data = doc.data() as Map<String, dynamic>;
+    return ExpenseItem(
+      id: doc.id,
+      title: data['title'],
+      category: data['category'],
+      amount: (data['amount'] as num).toDouble(),
+      date: (data['date'] as Timestamp).toDate(),
+    );
+  }
+
+  Map<String, dynamic> toFirestore() {
+    return {
+      'title': title,
+      'category': category,
+      'amount': amount,
+      'date': Timestamp.fromDate(date),
+    };
+  }
 }
 
 /// Home screen displaying a list of expenses
-class ExpenseHomeScreen extends StatelessWidget {
+class ExpenseHomeScreen extends StatefulWidget {
   const ExpenseHomeScreen({super.key});
 
-  // Hardcoded data for Sprint 1
-  List<ExpenseItem> get _dummyExpenses => [
-    ExpenseItem(
-      title: 'Groceries',
-      category: 'Food',
-      amount: 42.75,
-      date: 'Nov 10',
-    ),
-    ExpenseItem(
-      title: 'Spotify Subscription',
-      category: 'Entertainment',
-      amount: 9.99,
-      date: 'Nov 11',
-    ),
-    ExpenseItem(
-      title: 'Gas',
-      category: 'Transportation',
-      amount: 28.50,
-      date: 'Nov 12',
-    ),
-    ExpenseItem(
-      title: 'Coffee with friend',
-      category: 'Food',
-      amount: 6.25,
-      date: 'Nov 13',
-    ),
-    ExpenseItem(
-      title: 'Phone bill',
-      category: 'Utilities',
-      amount: 55.00,
-      date: 'Nov 14',
-    ),
-  ];
+  @override
+  State<ExpenseHomeScreen> createState() => _ExpenseHomeScreenState();
+}
 
-  double _calculateTotal(List<ExpenseItem> expenses) {
-    return expenses.fold(0.0, (sum, e) => sum + e.amount);
-  }
-
+class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
   @override
   Widget build(BuildContext context) {
-    final expenses = _dummyExpenses;
-    final total = _calculateTotal(expenses);
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Expense Snapshot'),
         centerTitle: true,
         elevation: 2,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SummaryHeader(totalAmount: total, expenseCount: expenses.length),
-            const SizedBox(height: 16),
-            Expanded(
-              child: ListView.builder(
-                itemCount: expenses.length,
-                itemBuilder: (context, index) {
-                  final expense = expenses[index];
-                  return ExpenseCard(expense: expense);
-                },
+      body: StreamBuilder<List<ExpenseItem>>(
+        stream: firestoreService.getExpenses(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            // Provide a more informative error message
+            print(snapshot.error); // Log the error for debugging
+            return const Center(
+              child: Text(
+                'Something went wrong. Ensure you have configured Firebase correctly.',
+                textAlign: TextAlign.center,
               ),
+            );
+          }
+          if (!snapshot.hasData || snapshot.data!.isEmpty) {
+            final total = 0.0;
+            final expenses = <ExpenseItem>[];
+             return Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SummaryHeader(totalAmount: total, expenseCount: expenses.length),
+                  const SizedBox(height: 16),
+                  const Expanded(
+                    child: Center(child: Text('No expenses yet. Add one!')),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final expenses = snapshot.data!;
+          final total = expenses.fold(0.0, (sum, e) => sum + e.amount);
+
+          return Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SummaryHeader(totalAmount: total, expenseCount: expenses.length),
+                const SizedBox(height: 16),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: expenses.length,
+                    itemBuilder: (context, index) {
+                      final expense = expenses[index];
+                      return ExpenseCard(expense: expense);
+                    },
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () {
-          // Sprint 1: Just feedback; real add logic comes in later sprints
+          // For now, adds a dummy expense. In a real app, this would open a form.
+          final newExpense = ExpenseItem(
+            title: 'New Purchase',
+            category: 'Other',
+            amount: 15.99,
+            date: DateTime.now(),
+          );
+          firestoreService.addExpense(newExpense);
+
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Add expense feature coming in Sprint 2!'),
+              content: Text('Added a new dummy expense!'),
             ),
           );
         },
@@ -158,8 +226,8 @@ class SummaryHeader extends StatelessWidget {
                   Text(
                     'This Week\'s Snapshot',
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                          fontWeight: FontWeight.bold,
+                        ),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -199,6 +267,9 @@ class ExpenseCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Using intl package for date formatting
+    final formattedDate = DateFormat.yMMMd().format(expense.date);
+
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 8),
       shape: RoundedRectangleBorder(
@@ -212,7 +283,7 @@ class ExpenseCard extends StatelessWidget {
           expense.title,
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
-        subtitle: Text('${expense.category} • ${expense.date}'),
+        subtitle: Text('${expense.category} • $formattedDate'),
         trailing: Text(
           '\$${expense.amount.toStringAsFixed(2)}',
           style: const TextStyle(
